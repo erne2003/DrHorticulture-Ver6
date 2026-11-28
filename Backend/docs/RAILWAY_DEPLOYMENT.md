@@ -1,11 +1,38 @@
 # Deploy LeafSegmenter to Railway
 
-Ernesto can review and integrate `leaf-segmenter-demo` to update the existing
-Railway services. The iPhone continues to use the existing public API URL.
-LeafSegmenter v1.3.0 uses the corrected-review leaf mask candidate, a newly fitted NDVI estimator, and refitted confidence models.
+LeafSegmenter v1.3.0 is merged into the fork's `main` (PR #5), and Railway
+autodeploys both services from `main`. The iPhone continues to use the existing
+public API URL.
 
-For an existing installation with leaf lighting and stored masks already working,
-start at [Update Railway for provisional calibration](#7-update-railway-for-provisional-calibration).
+This release adopts the corrected-review segmentation candidate and refits the
+NDVI estimator on 118 plants, with the leaf-coverage coefficient set to zero.
+Refitted mask-quality and adaptive NDVI uncertainty models are bundled in the
+same v1.3.0 file. See the training handoff for the measured tradeoffs.
+
+Sections 1–6 are first-time setup. For an existing installation with leaf lighting
+(migration 0004) and stored masks (migration 0005) already working, follow the
+checklist below, which uses [section 7](#7-update-railway-for-provisional-calibration).
+
+## Ernesto's checklist for the existing backend
+
+1. In Railway, confirm both API and inference deploy the merged `main` commit.
+   Autodeploy from `main` starts the deployments when the merge is pushed.
+2. Keep the existing API URL, inference URL, and matching `INFERENCE_API_KEY`.
+   Confirm `INFERENCE_MODE=remote`. Leave `LEAF_SEGMENTER_MODEL_PATH` unset so
+   inference loads the bundled v1.3.0 file.
+3. Confirm inference `/health` reports `LeafSegmenter v1.3.0` and API `/health`
+   reports `db: ok` and `inference_mode: remote`. API `/health` does not show the
+   model version, so check inference's own `/health` (from inside Railway if it is private).
+4. From the moment inference runs v1.3.0, every new scan abstains with
+   `demo_not_enabled` until the demo settings are active. Record the active
+   `decision_config.version`, then run the activation SQL in section 7 in the API's
+   Supabase project. Wait up to 60 seconds for the configuration cache. Migration
+   0006 is not needed.
+5. Pull main locally, run `npm run test-page` (from the repo root or `Backend/api`),
+   submit fresh plant photos, and inspect Scan Details using the checks in section 7.
+6. Publish an iPhone build with the new abstention explanations. Pushes to `main`
+   only build and test the app; run the **iOS** workflow on `main` from the GitHub
+   Actions tab (**Run workflow**) to upload it to TestFlight.
 
 ## 1. Prepare the services before merging
 
@@ -124,27 +151,6 @@ of the failure.
 
 [Railway rollback instructions](https://docs.railway.com/deployments/deployment-actions#rollback)
 
-## Ernesto's checklist for the existing backend
-
-1. In Railway, confirm both API and inference deploy the merged `main` commit.
-   Autodeploy from `main` starts the deployments when the merge is pushed.
-2. Keep the existing API URL, inference URL, and matching `INFERENCE_API_KEY`.
-   Confirm `INFERENCE_MODE=remote`. Leave `LEAF_SEGMENTER_MODEL_PATH` unset so
-   inference loads the bundled v1.3.0 file.
-3. Confirm inference `/health` reports `LeafSegmenter v1.3.0` and API `/health`
-   reports `db: ok` and `inference_mode: remote`.
-4. Run the activation SQL in section 7 in the API's Supabase project. Wait up
-   to 60 seconds for the configuration cache. Before activation, v1.3.0 returns
-   an NDVI estimate with `demo_not_enabled`.
-5. Pull main locally, run `npm run test-page`, submit fresh plant photos, and
-   inspect Scan Details using the checks below. Rebuild the iPhone app for
-   the new abstention explanations.
-
-This release adopts the corrected-review segmentation candidate and refits the
-NDVI estimator on 118 plants, with the leaf-coverage coefficient set to zero.
-Refitted mask-quality and adaptive NDVI uncertainty models are bundled in the
-same v1.3.0 file. See the training handoff for the measured tradeoffs.
-
 ## 7. Update Railway for provisional calibration
 
 1. Record the active Supabase `decision_config.version` for rollback. Confidence
@@ -221,6 +227,16 @@ The 11-example mask check still contained one poor mask among the two above
 See the [training handoff](ML_TRAINING_HANDOFF.md) for evaluation and data counts.
 
 To disable demo recommendations, deactivate the demo row and reactivate the
-recorded previous configuration in one transaction. Keep the migration columns
-in place so the current API can continue reading scans. If a service deployment
-also needs to be reverted, roll it back using section 6.
+recorded previous configuration in one transaction. Replace `<recorded_version>`
+with the version you recorded in step 1.
+
+```sql
+begin;
+update public.decision_config set active = false where active;
+update public.decision_config set active = true where version = <recorded_version>;
+commit;
+```
+
+Keep the migration columns in place so the current API can continue reading
+scans. If a service deployment also needs to be reverted, roll it back using
+section 6.
